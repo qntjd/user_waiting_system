@@ -52,6 +52,18 @@ public class UserQueueService {
             return redis.call('ZRANK', KEYS[1], ARGV[1]) + 1
         """, Long.class);
     
+    private static final RedisScript<Long> ALLOW_SCRIPT = new DefaultRedisScript<>(
+        """
+            local popped = redis.call('ZPOPMIN', KEYS[1], ARGV[2])
+            local moved = 0
+            for i =1, #popped, 2 do
+                redis.call('ZADD', KEYS[2], ARGV[1], popped[i])
+                moved = moved + 1
+            end
+            return moved
+        """,Long.class);
+    
+    
 
     //대기열 등록 API
     public Mono<Long> registerWaitQueue(final String queue, final Long userId) {
@@ -67,9 +79,13 @@ public class UserQueueService {
 
 
     public Mono<Long> allowUser(final String queue, final Long count) {
-        return reactiveRedisTemplate.opsForZSet().popMin(USER_QUEUE_WAIT_KEY.formatted(queue), count)
-                .flatMap(member -> reactiveRedisTemplate.opsForZSet().add(USER_QUEUE_PROCEED_KEY.formatted(queue), member.getValue(), Instant.now().getEpochSecond()))
-                .count();
+        return reactiveRedisTemplate.execute(
+                ALLOW_SCRIPT,
+                List.of(USER_QUEUE_WAIT_KEY.formatted(queue),USER_QUEUE_PROCEED_KEY.formatted(queue)),
+                List.of(String.valueOf(Instant.now().getEpochSecond()), String.valueOf(count)))
+                .next()
+                .defaultIfEmpty(0L);   
+        
     }
 
     public Mono<Boolean> isAllowed(final String queue, final Long userId) {
