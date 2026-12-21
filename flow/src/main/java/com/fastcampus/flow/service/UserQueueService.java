@@ -5,6 +5,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -14,6 +15,8 @@ import org.springframework.data.redis.core.ReactiveRedisTemplate;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import com.fastcampus.flow.exception.ErrorCode;
 
 
@@ -30,6 +33,7 @@ public class UserQueueService {
     private final String USER_QUEUE_WAIT_KEY = "users:queue:%s:wait";
     private final String USER_QUEUE_WAIT_KEY_FOR_SCAN = "users:queue:*:wait";
     private final String USER_QUEUE_PROCEED_KEY = "users:queue:%s:proceed";
+    private final String USER_QUEUE_SEQ_KEY = "users:queue:%s:seq";
 
     @Value("${scheduler.enabled}")
     private boolean scheduling = false;
@@ -37,16 +41,28 @@ public class UserQueueService {
     @Value("${queue.token-secret}")
     private String toeknSecret;
 
+
+    private static final RedisScript<Long> REGISTER_SCRIPT = new DefaultRedisScript<>(
+        """
+            if redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+                return -1
+            end
+            local seq = redis.call('INCR',KEYS[2])
+            redis.call('ZADD',KEYS[1],seq, ARGV[1])
+            return redis.call('ZRANK', KEYS[1], ARGV[1]) + 1
+        """, Long.class);
     
 
     //대기열 등록 API
     public Mono<Long> registerWaitQueue(final String queue, final Long userId) {
-        var unixTimestamp = Instant.now().getEpochSecond();
-        return reactiveRedisTemplate.opsForZSet().add(USER_QUEUE_WAIT_KEY.formatted(queue), userId.toString(), unixTimestamp)
-                .filter(i -> i)
-                .switchIfEmpty(Mono.error(ErrorCode.QUEUE_ALREADY_REGISTERED_USER.build()))
-                .flatMap(i -> reactiveRedisTemplate.opsForZSet().rank(USER_QUEUE_WAIT_KEY.formatted(queue), userId.toString()))
-                .map(i -> i >= 0 ? i+1: i);
+        return reactiveRedisTemplate.execute(
+                    REGISTER_SCRIPT,
+                    List.of(USER_QUEUE_WAIT_KEY.formatted(queue),USER_QUEUE_SEQ_KEY.formatted(queue)),
+                    List.of(userId.toString()))
+                .next()
+                .filter(rank -> rank > 0)
+                .switchIfEmpty(Mono.error(ErrorCode.QUEUE_ALREADY_REGISTERED_USER.build()));
+        
     }
 
 
