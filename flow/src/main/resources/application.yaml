@@ -12,4 +12,7 @@ spring:
 
 scheduler:
   enabled: true
+queue:
+  token-secret: ${QUEUE_TOKEN_SECRET:dev-only-secret-change-me}
+  admin-key: ${QUEUE_ADMIN_KEY:dev-admin-key-change-me}
 

@@ -1,9 +1,13 @@
 package com.fastcampus.flow.service;
 
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HexFormat;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.ReactiveRedisTemplate;
@@ -29,6 +33,9 @@ public class UserQueueService {
 
     @Value("${scheduler.enabled}")
     private boolean scheduling = false;
+
+    @Value("${queue.token-secret}")
+    private String toeknSecret;
 
     //대기열 등록 API
     public Mono<Long> registerWaitQueue(final String queue, final Long userId) {
@@ -57,7 +64,8 @@ public class UserQueueService {
         return this.isAllowed(queue, userId)
                 .filter(allowed -> allowed)
                 .flatMap(allowed -> this.generateToken(queue,userId))
-                .filter(gen -> gen.equalsIgnoreCase(token))
+                .filter(gen ->MessageDigest.isEqual(
+                    gen.getBytes(StandardCharsets.UTF_8), token.getBytes(StandardCharsets.UTF_8)))
                 .map(i -> true)
                 .defaultIfEmpty(false);
     }
@@ -69,20 +77,18 @@ public class UserQueueService {
     }
 
     public Mono<String> generateToken(final String queue, final Long userId) {
-        MessageDigest digest = null;
+        
         try {
-            digest = MessageDigest.getInstance("SHA-256");
+            var mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(toeknSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             var input = "user-queue-%s-%d".formatted(queue, userId);
-            byte[] encodedHash = digest.digest(input.getBytes(StandardCharsets.UTF_8));
-
-            StringBuilder hexString = new StringBuilder();
-            for (byte aByte: encodedHash) {
-                hexString.append(String.format("%02x", aByte));
-            }
-            return Mono.just(hexString.toString());
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
+            byte[] hash = mac.doFinal(input.getBytes(StandardCharsets.UTF_8));
+            return Mono.just(HexFormat.of().formatHex(hash));
+        } catch (GeneralSecurityException e){
+            return Mono.error(e);
         }
+            
+        
     }
 
     @Scheduled(initialDelay = 5000, fixedDelay = 10000)
