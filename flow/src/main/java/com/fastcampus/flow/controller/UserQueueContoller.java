@@ -19,6 +19,7 @@ import com.fastcampus.flow.service.UserQueueService;
 import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Mono;
 import org.springframework.web.bind.annotation.RequestBody;
+import com.fastcampus.flow.exception.ErrorCode;
 
 
 @RestController
@@ -61,7 +62,10 @@ public class UserQueueContoller {
     Mono<?> touch(@RequestParam(name = "queue", defaultValue = "default") String queue,
                   @RequestParam(name = "user_id") Long userId,
                   ServerWebExchange exchange) {
-        return Mono.defer(() -> userQueueService.generateToken(queue, userId))
+        return userQueueService.isAllowed(queue, userId)
+                .filter(allowed -> allowed)
+                .switchIfEmpty(Mono.error(ErrorCode.QUEUE_NOT_ALLOWED_USER.build()))
+                .flatMap(allowed -> userQueueService.generateToken(queue,userId))
                 .map(token -> {
                     exchange.getResponse().addCookie(
                             ResponseCookie

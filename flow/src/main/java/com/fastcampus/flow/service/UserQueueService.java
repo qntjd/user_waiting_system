@@ -54,7 +54,9 @@ public class UserQueueService {
     }
     
     public Mono<Boolean> isAllowedByToken(final String queue, final Long userId, final String token) {
-        return this.generateToken(queue, userId)
+        return this.isAllowed(queue, userId)
+                .filter(allowed -> allowed)
+                .flatMap(allowed -> this.generateToken(queue,userId))
                 .filter(gen -> gen.equalsIgnoreCase(token))
                 .map(i -> true)
                 .defaultIfEmpty(false);
