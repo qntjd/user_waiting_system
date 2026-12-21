@@ -37,6 +37,8 @@ public class UserQueueService {
     @Value("${queue.token-secret}")
     private String toeknSecret;
 
+    
+
     //대기열 등록 API
     public Mono<Long> registerWaitQueue(final String queue, final Long userId) {
         var unixTimestamp = Instant.now().getEpochSecond();
