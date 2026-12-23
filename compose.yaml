@@ -1,0 +1,42 @@
+# 측정용 구성: Redis, flow, k6를 같은 컨테이너 네트워크에서 실행한다.
+#   docker compose up -d --build redis flow
+#   docker compose run --rm k6
+# flow는 CPU 2코어로 제한한다. 제한 없이 돌리면 서버가 아니라 측정 환경이 병목이 되기 쉽다.
+services:
+  redis:
+    image: redis:8
+    # 측정 중 디스크 쓰기가 끼지 않도록 영속화를 끈다
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  flow:
+    build: ./flow
+    cpus: 2
+    mem_limit: 1g
+    environment:
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      # 이전 측정과 같은 조건: 자동 입장 스케줄러를 끈다
+      SCHEDULER_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
+    ports:
+      - "9010:9010"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  k6:
+    image: grafana/k6
+    profiles: ["loadtest"]
+    cpus: 4
+    environment:
+      BASE: http://flow:9010
+    volumes:
+      - ./loadtest:/scripts:ro
+    command: ["run", "-q", "/scripts/capacity.js"]
+    depends_on:
+      - flow
